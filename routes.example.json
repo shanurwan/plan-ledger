@@ -1,0 +1,8 @@
+{
+  "quick": [
+    { "provider": "openai", "kind": "openai", "url": "https://api.openai.com/v1/chat/completions", "keyEnv": "OPENAI_API_KEY", "model": "MODEL", "price": { "input": 250, "output": 2000 }, "onStop": "cancel" },
+    { "provider": "anthropic", "kind": "anthropic", "url": "https://api.anthropic.com/v1/messages", "keyEnv": "ANTHROPIC_API_KEY", "model": "MODEL", "price": { "input": 1000, "output": 5000 }, "onStop": "cancel" }
+  ],
+  "smart": [],
+  "expert": []
+}
