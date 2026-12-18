@@ -42,6 +42,16 @@ Most of what plan-ledger gets wrong at first is found by `reconcile`, which sets
 
 This changed the code: the gateway now counts streamed reasoning in the cost of a stopped answer and in what the user is charged for it. It is a small sample of free models on one day. It says nothing yet about providers that keep their reasoning hidden, where only `drain` or the bill can tell the cost, or about what a paid provider puts on an invoice.
 
+## Against Stripe's sandbox
+
+`probe/stripe-sandbox.ts` runs the subscription rules against Stripe's API in a sandbox, with a test clock to move time. On 19 December 2026 (API version 2026-12-16) all eight checks passed:
+
+- a new subscription gives its plan, and a move up takes effect at once
+- the move up keeps the period, so what was already spent still counts
+- Stripe's own events for the subscription, replayed newest first and each one twice, end in the same plan
+- a renewal whose card fails turns `past_due`, opens 10% of the new budget, and gives nothing after three days
+- a cancelled subscription gives no plan
+
 ## How it decides
 
 - **Hold first, then call.** The most an answer can cost is held from the budget in one transaction before a provider is called. Parallel requests cannot spend the same money. Near the end of a budget the answer is shortened, and `finish_reason` says so.
@@ -75,7 +85,8 @@ To serve real providers, copy `routes.example.json`, set the model names and pri
 
 ## Limits
 
-- The drill results come from a simulated provider. Stripe, App Store and Google Play are tested with sample payloads, not against the live services.
+- The drill results come from a simulated provider.
+- The Stripe run reads subscriptions from the sandbox API. It does not receive webhooks, so the signature check is tested only against Stripe's documented scheme. App Store and Google Play are tested with sample payloads.
 - Only Stripe has a webhook endpoint. App Store and Google Play have the mapping and the entitlement rules, but not the signature checks or API clients.
 - A Stripe refund does not end a plan. Cancel the subscription with it.
 - `reconcile` needs a bill with a line for each answer. Where a provider only reports totals, it cannot name the answer that differs.
