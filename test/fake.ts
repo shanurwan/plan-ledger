@@ -25,6 +25,8 @@ export class FakeProvider {
   readonly bill = new Map<string, number>()
   readonly stopRule: 'generated' | 'full'
   readonly gapMs: number
+  /** Stream the reasoning as some providers do, in place of hiding it. */
+  streamsReasoning = false
   readonly server: Server
   calls = 0
   #n = 0
@@ -53,6 +55,12 @@ export class FakeProvider {
       charge(hidden)
       res.writeHead(200, { 'content-type': 'text/event-stream' })
       line({ choices: [{ delta: { role: 'assistant', content: '' } }] })
+      for (let i = 0; this.streamsReasoning && open && i < hidden; i++) {
+        line({ choices: [{ delta: { reasoning: WORDS[i % WORDS.length] } }] })
+        charge(i + 1)
+        if (this.gapMs) await new Promise((r) => setTimeout(r, this.gapMs))
+      }
+      if (this.streamsReasoning && !open) return
       for (let i = 0; i < tokens; i++) {
         if (!open) break
         if (fault === 'cut' && i === Math.floor(tokens / 2)) return void res.destroy()

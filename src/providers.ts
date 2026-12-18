@@ -1,7 +1,8 @@
 import type { Route, Usage } from './plans.ts'
 
 export type Message = { role: 'system' | 'user' | 'assistant'; content: string }
-export type Piece = { ref?: string; text?: string; usage?: Usage; finish?: 'stop' | 'length'; done?: boolean }
+/** `reasoning` is text the model wrote for itself. It is billed as output, and only some providers stream it. */
+export type Piece = { ref?: string; text?: string; reasoning?: string; usage?: Usage; finish?: 'stop' | 'length'; done?: boolean }
 
 /** Nothing was generated: the provider was never reached, or turned the call away. Another route can be tried. */
 export class Refused extends Error {}
@@ -57,7 +58,10 @@ async function* readOpenAI(body: ReadableStream<Uint8Array>): AsyncGenerator<Pie
     if (e.error) throw new Error('provider error inside the stream')
     const piece: Piece = {}
     if (e.id) piece.ref = e.id
-    if (e.choices?.[0]?.delta?.content) piece.text = e.choices[0].delta.content
+    const delta = e.choices?.[0]?.delta
+    if (delta?.content) piece.text = delta.content
+    const reasoning = delta?.reasoning ?? delta?.reasoning_content
+    if (typeof reasoning === 'string' && reasoning) piece.reasoning = reasoning
     const finish = e.choices?.[0]?.finish_reason
     if (finish) piece.finish = finish === 'length' ? 'length' : 'stop'
     // completion_tokens already includes hidden reasoning.
@@ -75,6 +79,8 @@ async function* readAnthropic(body: ReadableStream<Uint8Array>): AsyncGenerator<
       yield { ref: e.message.id }
     } else if (e.type === 'content_block_delta' && e.delta.type === 'text_delta') {
       yield { text: e.delta.text }
+    } else if (e.type === 'content_block_delta' && e.delta.type === 'thinking_delta') {
+      yield { reasoning: e.delta.thinking }
     } else if (e.type === 'message_delta') {
       // output_tokens is a running total, not an increment.
       yield {

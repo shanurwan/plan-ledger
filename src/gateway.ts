@@ -178,8 +178,9 @@ export function createGateway(o: Options): Gateway {
         const current = abort
         const slow = setTimeout(() => current.abort(), o.firstByteMs ?? 30_000)
         let usage: Usage | undefined
-        let bytes = 0 // text the provider wrote
-        let sent = 0 // text passed on before the user stopped
+        let bytes = 0 // text the provider wrote, with any reasoning it streamed
+        let before = 0 // the part of that written before the user stopped
+        let shown = 0 // text passed on to the user
         let named = false
         let done = false
         let finish: 'stop' | 'length' = 'stop'
@@ -192,12 +193,13 @@ export function createGateway(o: Options): Gateway {
               named = true
             }
             if (p.usage) usage = p.usage
-            if (p.text) {
-              bytes += Buffer.byteLength(p.text)
-              if (!stopped) {
-                sent += Buffer.byteLength(p.text)
-                await send(res, requestId, p.text)
-              }
+            // Reasoning is not passed on, but it is counted: a stopped answer can be nearly all reasoning.
+            const size = Buffer.byteLength(p.text ?? '') + Buffer.byteLength(p.reasoning ?? '')
+            bytes += size
+            if (!stopped) before += size
+            if (p.text && !stopped) {
+              shown += Buffer.byteLength(p.text)
+              await send(res, requestId, p.text)
             }
             if (p.finish) finish = p.finish
             if (p.done) done = true
@@ -222,13 +224,13 @@ export function createGateway(o: Options): Gateway {
 
         const ours = cost(counted, route.price)
         if (stopped) {
-          // The question and the text that arrived, never more than it cost. Stopping before the first word
-          // still pays for the question, or a long one could be sent for free without end.
-          const charge = Math.min(cost(guess(sent), route.price), ours)
+          // The question and what was written up to the stop, never more than it cost. Stopping before the
+          // first word still pays for the question, or a long one could be sent for free without end.
+          const charge = Math.min(cost(guess(before), route.price), ours)
           return { charge, stopLoss: ours - charge, last: '' }
         }
         // Nothing has reached the user, so the next route can still answer. This attempt is our cost, not theirs.
-        if (bytes === 0 && !done) continue
+        if (shown === 0 && !done) continue
         if (!done) return { charge: ours, stopLoss: 0, last: 'data: {"error":{"code":"answer_cut"}}\n\n' }
         const ending = { id: requestId, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: finish }] }
         return { charge: ours, stopLoss: 0, last: `data: ${JSON.stringify(ending)}\n\ndata: [DONE]\n\n` }

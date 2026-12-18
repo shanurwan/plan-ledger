@@ -4,5 +4,5 @@
     "allowImportingTsExtensions": true, "erasableSyntaxOnly": true, "verbatimModuleSyntax": true,
     "noUncheckedIndexedAccess": true, "noUnusedLocals": true, "types": ["node"], "skipLibCheck": true
   },
-  "include": ["src", "test", "drills"]
+  "include": ["src", "test", "drills", "probe"]
 }

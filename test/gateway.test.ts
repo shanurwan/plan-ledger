@@ -74,6 +74,18 @@ test('Stop charges for what was received and leaves no hold', async () => {
   assert.equal(one(db, 'SELECT held FROM budgets').held, 0)
 })
 
+test('Stop counts streamed reasoning, so a stop that shows little text is not nearly free', async () => {
+  const provider = new FakeProvider('generated', 1)
+  provider.streamsReasoning = true
+  const { base, db } = await setup({ provider })
+  const r = await chat(base, 'tok', { tokens: 200, hidden: 300 }, { stopAfter: 3 })
+  await settled(db)
+  await new Promise((ok) => setTimeout(ok, 30))
+  const { charged } = one(db, 'SELECT charged FROM requests')
+  assert.ok(r.text.length < 40)
+  assert.ok(charged > 0.7 * billed(provider) && charged < 1.6 * billed(provider), `${charged} for a bill of ${billed(provider)}`)
+})
+
 test('Stop with "drain" reads to the end, so the cost is the provider\'s own count', async () => {
   const { base, db, provider } = await setup({ onStop: 'drain', provider: new FakeProvider('generated', 3) })
   await chat(base, 'tok', { tokens: 150, hidden: 100 }, { stopAfter: 5 })

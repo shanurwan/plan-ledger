@@ -4,7 +4,7 @@ export const USD = 1_000_000_000
 export type Plan = 'light' | 'pro' | 'max'
 export type Level = 'quick' | 'smart' | 'expert'
 export type Price = { input: number; output: number } // nano-dollars per token
-export type Usage = { input: number; output: number } // output includes hidden reasoning
+export type Usage = { input: number; output: number } // output includes reasoning
 export type Route = {
   provider: string
   kind: 'openai' | 'anthropic'
@@ -14,7 +14,7 @@ export type Route = {
   price: Price
   // What to do upstream when the user presses Stop. "cancel" closes the provider's stream and has to
   // estimate the usage. "drain" reads it to the end: the usage is exact, and we pay for the whole answer.
-  // Either way the user is charged for the question and the text that reached them.
+  // Either way the user is charged for the question and what was written up to the stop.
   onStop: 'cancel' | 'drain'
 }
 

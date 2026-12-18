@@ -12,7 +12,7 @@ The baseline does the simplest thing that works on a good day: it records the sp
 
 | | Simple gateway | plan-ledger, cancel on Stop | plan-ledger, drain on Stop |
 | --- | --- | --- | --- |
-| Provider cost missing from the books | 14.4–19.8% | 5.2–8.7% | 3.5–5.2% |
+| Provider cost missing from the books | 14.4–20.0% | 5.2–8.7% | 3.5–5.2% |
 | of that, with no record at all | not traceable | 0.2–1.4% | 0.3–0.8% |
 | Questions charged for more than one answer | 223–250 | 0 | 0 |
 | Finished answers that differ from the bill | not traceable | 0 | 0 |
@@ -21,12 +21,33 @@ Ranges cover three seeds and two billing rules, because it is not well documente
 
 Most of what plan-ledger gets wrong at first is found by `reconcile`, which sets each attempt against its line on the provider's bill. What stays unexplained is calls that were in flight at a `kill -9`, before the provider's id for them was saved.
 
+## What a real stop costs
+
+`probe/stop.ts` closes real streams at different points and then reads the provider's record of each one through OpenRouter. On 19 December 2026 I ran it on free models, so every cost is US$0 and the numbers below are token counts. The data is in `probe/results-2026-12-19.json`.
+
+| Stopped after | Model | Text seen | Output tokens counted | of which reasoning |
+| --- | --- | --- | --- | --- |
+| 5 pieces of text | nemotron-3.5-lightning | 40 bytes | 804 | 793 |
+| 5 pieces of text | nemotron-3.5-lightning | 61 bytes | 1,009 | 993 |
+| 5 pieces of text | nemotron-3.5-lightning | 69 bytes | 721 | 694 |
+| 40 pieces of text | nemotron-3.5-lightning | 446 bytes | 1,126 | 1,008 |
+| 40 pieces of text | nemotron-3.5-lightning | 457 bytes | 1,182 | 1,067 |
+| 40 pieces of text | nemotron-3.5-lightning | 376 bytes | 1,087 | 992 |
+| 5 pieces of text | nemotron-3-ultra | 48 bytes | 91 | 71 |
+| 40 pieces of text | nemotron-3-ultra | 560 bytes | 203 | 63 |
+
+- **Closing the stream did stop the count.** In five stops at the first piece, on three providers (Nvidia, Liquid, Recursive), 1 to 17 output tokens were counted, where the full answers ran to the 2,500 limit.
+- **The text a user saw says little about the cost.** In the eight stops above, an estimate from the visible text alone covers 1% to 69% of the tokens counted. These models stream their reasoning, and an estimate that counts those bytes too lands within 0.5% to 10.4% of the provider's count, always below it.
+- **An answer can be all reasoning.** Ten answers ran to the limit of 2,500 tokens. Nine of them, on all three providers, showed no text at all.
+
+This changed the code: the gateway now counts streamed reasoning in the cost of a stopped answer and in what the user is charged for it. It is a small sample of free models on one day. It says nothing yet about providers that keep their reasoning hidden, where only `drain` or the bill can tell the cost, or about what a paid provider puts on an invoice.
+
 ## How it decides
 
 - **Hold first, then call.** The most an answer can cost is held from the budget in one transaction before a provider is called. Parallel requests cannot spend the same money. Near the end of a budget the answer is shortened, and `finish_reason` says so.
 - **One question, one charge.** Every provider call is a row in `attempts`. Every question is a row in `requests`, with one charge. Failed attempts are our cost.
 - **A lost reply can be retried.** Answers are not stored, so the same `Idempotency-Key` generates the answer again: we pay twice, the user once. Three runs and ten minutes bound that. A try lost to our own crash is given back.
-- **Stop charges for what arrived:** the question and the text the user received. `cancel` closes the provider's stream and estimates the cost; `drain` reads it to the end and knows the cost. What stopped answers cost beyond the charge is tracked for each account. Past 10% of the budget it counts against the plan, so stopping late cannot be used to get hidden reasoning for free.
+- **Stop charges for what was written:** the question, and the text and streamed reasoning up to the stop. `cancel` closes the provider's stream and estimates the cost; `drain` reads it to the end and knows the cost. What stopped answers cost beyond the charge is tracked for each account. Past 10% of the budget it counts against the plan, so stopping late cannot be used to get reasoning that was never streamed for free.
 - **Failover only before the first word.** After that, another model would continue someone else's sentence.
 - **A store event is only a hint.** Events come late, twice and out of order, so the subscription is always read from the store. An event is marked as handled after that read is saved, never before.
 - **One user, one plan.** Stripe, App Store and Google Play subscriptions become one entitlement: the highest plan wins, and paying twice is flagged.
@@ -46,7 +67,7 @@ It checks the sign-in, a whole answer, that the answer was charged, and that the
 
 ```
 npm ci
-npm test                        # 34 tests
+npm test                        # 35 tests
 npm run drill -- 5000 full 1    # requests, billing rule, seed; exits 1 if a rule is broken
 ```
 
@@ -54,7 +75,7 @@ To serve real providers, copy `routes.example.json`, set the model names and pri
 
 ## Limits
 
-- The results above come from a simulated provider. Stripe, App Store and Google Play are tested with sample payloads, not against the live services.
+- The drill results come from a simulated provider. Stripe, App Store and Google Play are tested with sample payloads, not against the live services.
 - Only Stripe has a webhook endpoint. App Store and Google Play have the mapping and the entitlement rules, but not the signature checks or API clients.
 - A Stripe refund does not end a plan. Cancel the subscription with it.
 - `reconcile` needs a bill with a line for each answer. Where a provider only reports totals, it cannot name the answer that differs.
