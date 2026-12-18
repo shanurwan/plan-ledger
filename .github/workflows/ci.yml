@@ -24,17 +24,15 @@ jobs:
   demo:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # The image carries the browsers that match the Playwright version in demo/package.json.
+    container: mcr.microsoft.com/playwright:v1.56.1-noble
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-      - run: npm ci
       - run: npm ci
         working-directory: demo
       - run: npx tsc --noEmit
         working-directory: demo
-      - run: npx playwright install --with-deps chromium
-        working-directory: demo
       - run: npm run e2e
         working-directory: demo
+        env:
+          HOME: /root
