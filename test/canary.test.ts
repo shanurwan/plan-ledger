@@ -16,7 +16,7 @@ test('the canary passes on a healthy gateway and names the part that broke', asy
   const now = Date.now()
   const stores = new Stores(db, async () => ({ account: 'canary', plan: 'light', status: 'active', periodStart: now, periodEnd: now + 86_400_000 }))
   await stores.notice({ store: 'stripe', eventId: 'e', storeId: 's' }, now)
-  db.prepare('INSERT INTO tokens VALUES (?, ?, ?, ?)').run(hash('tok'), 'canary', 'canary', now + 900_000)
+  db.prepare('INSERT INTO tokens (hash, account_id, site, expires_at) VALUES (?, ?, ?, ?)').run(hash('tok'), 'canary', 'canary', now + 900_000)
   const ledger = new Ledger(db)
   const { server } = createGateway({ ledger, stores, routes: routes(url), perAccount: new Limiter(99, 9), perSite: new Limiter(99, 9), stripeSecret: 's' })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))

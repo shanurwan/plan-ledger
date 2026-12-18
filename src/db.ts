@@ -2,8 +2,16 @@ import { DatabaseSync } from 'node:sqlite'
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS tokens (
-  hash TEXT PRIMARY KEY, account_id TEXT NOT NULL, site TEXT NOT NULL, expires_at INTEGER NOT NULL
+  hash TEXT PRIMARY KEY, account_id TEXT NOT NULL, site TEXT NOT NULL, expires_at INTEGER NOT NULL,
+  family TEXT -- the sign-in it was made from, when a website signed the visitor in
 ) STRICT;
+
+-- A site's sign-in. Each refresh token works once; the next one stays in the same family.
+CREATE TABLE IF NOT EXISTS refresh_tokens (
+  hash TEXT PRIMARY KEY, family TEXT NOT NULL, account_id TEXT NOT NULL, site TEXT NOT NULL, site_key TEXT NOT NULL,
+  expires_at INTEGER NOT NULL, used_at INTEGER
+) STRICT;
+CREATE INDEX IF NOT EXISTS refresh_tokens_family ON refresh_tokens (family);
 
 -- The last state read from each store. One account can have a row in more than one store.
 CREATE TABLE IF NOT EXISTS subscriptions (

@@ -20,8 +20,8 @@ async function setup(o: { plan?: Plan; provider?: FakeProvider; onStop?: 'cancel
   const sub: Subscription = { account: 'acc', plan: o.plan ?? 'light', status: 'active', periodStart: start, periodEnd: start + 30 * 86_400_000 }
   const stores = new Stores(db, async () => sub)
   await stores.notice({ store: 'stripe', eventId: 'evt_0', storeId: 'sub_1' }, Date.now())
-  db.prepare('INSERT INTO tokens VALUES (?, ?, ?, ?)').run(hash('tok'), 'acc', 'https://a.example', Date.now() + 900_000)
-  db.prepare('INSERT INTO tokens VALUES (?, ?, ?, ?)').run(hash('old'), 'acc', 'https://a.example', Date.now() - 1)
+  db.prepare('INSERT INTO tokens (hash, account_id, site, expires_at) VALUES (?, ?, ?, ?)').run(hash('tok'), 'acc', 'https://a.example', Date.now() + 900_000)
+  db.prepare('INSERT INTO tokens (hash, account_id, site, expires_at) VALUES (?, ?, ?, ?)').run(hash('old'), 'acc', 'https://a.example', Date.now() - 1)
   const ledger = new Ledger(db)
   const { server, settled: allSettled } = createGateway({
     ledger, stores, routes: routes(url, o.onStop), perAccount: new Limiter(1000, 100), perSite: new Limiter(1000, 100),
@@ -122,7 +122,7 @@ test('stopping late again and again runs into the budget once the bill is known'
   const loss = one(db, 'SELECT stop_loss FROM budgets').stop_loss
   assert.equal(loss, billed(provider) - one(db, 'SELECT charged FROM requests').charged)
   db.prepare('UPDATE budgets SET stop_loss = ?').run(Math.round(PLANS.light.budget * 1.1))
-  assert.equal((await chat(base, 'tok', { tokens: 5 })).code, 'plan_budget_reached')
+  assert.equal((await chat(base, 'tok', { tokens: 5 })).code, 'plan_budget_spent')
 })
 
 test('after a crash the hold and the try are given back', async () => {
@@ -172,7 +172,7 @@ test('a provider that cannot be reached costs nothing', async () => {
   const dead = routes(await gone.listen())
   gone.close()
   const { base, db } = await setup({ routes: dead })
-  assert.equal((await chat(base, 'tok', { tokens: 5 })).code, 'no_provider')
+  assert.equal((await chat(base, 'tok', { tokens: 5 })).code, 'plan_service_unavailable')
   assert.equal(one(db, 'SELECT sum(cost) AS n FROM attempts').n, 0)
 })
 
@@ -235,7 +235,7 @@ test('parallel requests cannot overspend the last of a budget', async () => {
   db.prepare('INSERT INTO budgets VALUES (?, (SELECT period_start FROM subscriptions), ?, 0, 0)').run('acc', PLANS.light.budget - left)
   const rs = await Promise.all(Array.from({ length: 30 }, () => chat(base, 'tok', { tokens: 400 }, { max: 400 })))
   assert.ok(rs.some((r) => r.status === 200))
-  assert.ok(rs.some((r) => r.code === 'plan_budget_reached'))
+  assert.ok(rs.some((r) => r.code === 'plan_budget_spent'))
   assert.ok(one(db, 'SELECT spent FROM budgets').spent <= PLANS.light.budget)
 })
 
@@ -252,7 +252,7 @@ test('near the end of a budget the answer is shortened, not refused', async () =
 test('a move up takes effect at once and keeps what was spent', async () => {
   const { base, db, sub } = await setup()
   db.prepare('INSERT INTO budgets VALUES (?, ?, ?, 0, 0)').run('acc', sub.periodStart, PLANS.light.budget)
-  assert.equal((await chat(base, 'tok', { tokens: 5 })).code, 'plan_budget_reached')
+  assert.equal((await chat(base, 'tok', { tokens: 5 })).code, 'plan_budget_spent')
   sub.plan = 'pro'
   const raw = JSON.stringify({ id: 'evt_up', type: 'customer.subscription.updated', data: { object: { id: 'sub_1' } } })
   const hook = await fetch(`${base}/webhooks/stripe`, { method: 'POST', body: raw, headers: { 'stripe-signature': signStripe(raw, 'whsec') } })
@@ -265,7 +265,7 @@ test('refusals: token, plan level, body, webhook signature', async () => {
   const { base, db } = await setup()
   assert.equal((await chat(base, 'nope', { tokens: 1 })).status, 401)
   assert.equal((await chat(base, 'old', { tokens: 1 })).status, 401)
-  assert.equal((await chat(base, 'tok', { tokens: 1 }, { model: 'expert' })).code, 'level_not_in_plan')
+  assert.equal((await chat(base, 'tok', { tokens: 1 }, { model: 'expert' })).code, 'plan_level_not_included')
   assert.equal((await chat(base, 'tok', { tokens: 1 }, { model: 'gpt' })).code, 'unknown_level')
   const forged = await fetch(`${base}/webhooks/stripe`, { method: 'POST', body: '{}', headers: { 'stripe-signature': signStripe('{}', 'wrong') } })
   assert.equal(forged.status, 400)
@@ -275,7 +275,7 @@ test('refusals: token, plan level, body, webhook signature', async () => {
 test('limits answer 429 with Retry-After and follow the account, not the address', async () => {
   const { base, db } = await setup({ perAccount: new Limiter(2, 5) })
   db.prepare('INSERT INTO subscriptions SELECT store, ?, ?, plan, status, period_start, period_end, NULL, NULL, 0 FROM subscriptions').run('sub_2', 'acc2')
-  db.prepare('INSERT INTO tokens VALUES (?, ?, ?, ?)').run(hash('tok2'), 'acc2', 'https://a.example', Date.now() + 900_000)
+  db.prepare('INSERT INTO tokens (hash, account_id, site, expires_at) VALUES (?, ?, ?, ?)').run(hash('tok2'), 'acc2', 'https://a.example', Date.now() + 900_000)
   await chat(base, 'tok', { tokens: 1 })
   await chat(base, 'tok', { tokens: 1 })
   const r = await chat(base, 'tok', { tokens: 1 })

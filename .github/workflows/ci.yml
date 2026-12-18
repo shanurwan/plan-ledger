@@ -21,3 +21,20 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: npm run drill -- 1000
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm ci
+        working-directory: demo
+      - run: npx tsc --noEmit
+        working-directory: demo
+      - run: npx playwright install --with-deps chromium
+        working-directory: demo
+      - run: npm run e2e
+        working-directory: demo

@@ -1,0 +1,7 @@
+{
+  "compilerOptions": {
+    "target": "es2022", "module": "esnext", "moduleResolution": "bundler", "jsx": "react-jsx", "strict": true,
+    "noEmit": true, "allowImportingTsExtensions": true, "skipLibCheck": true, "types": ["vite/client", "node"]
+  },
+  "include": ["src", "server.ts", "e2e", "vite.config.ts", "playwright.config.ts"]
+}

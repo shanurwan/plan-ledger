@@ -4,6 +4,26 @@ A streaming AI gateway for flat-price plans. The plan has a fixed price and the 
 
 TypeScript on Node.js 24, SQLite, no runtime dependencies.
 
+## With AI Connect
+
+[AI Connect](https://github.com/tensorpass/aiconnect) is TensorPass's open source SDK for website chat. A visitor with no wallet can sign in to a plan from the page, and the SDK then talks to a plan gateway. `demo/` is a page built with the SDK's own packages from npm, `@tensorpass/aiconnect` and `@tensorpass/aiconnect-react` 0.1.24, with one option changed: `planGateway` points at plan-ledger.
+
+![The chat after a stopped answer, beside the gateway's books](docs/demo-stopped.png)
+
+plan-ledger speaks the protocol the SDK expects, read from the SDK's source: a sign-in page opened with the site's key and a PKCE challenge, a token that lasts 15 minutes and that a browser on any other site is refused with, a refresh token that works once and ends the whole sign-in if it is seen twice, the list of plans, a billing page, and the gateway's refusal codes such as `plan_inactive` and `plan_budget_spent`. The SDK did not need a change.
+
+A browser test in `demo/e2e` drives the whole visit: sign in, get refused for having no plan, see the SDK's plans card with the gateway's prices, subscribe, receive the answer the SDK kept, stop a second answer, and sign out. It runs in CI against the simulated provider. The screenshot is the same test with a free model on OpenRouter.
+
+```
+cd demo && npm ci
+npm run gateway     # plan-ledger on :8787 with a simulated provider and no payment step
+npm run dev         # the page on http://localhost:5173
+```
+
+Set `OPENROUTER_API_KEY` and `MODEL` for real answers, and `STRIPE_KEY` to a sandbox key to pay by hand through Stripe Checkout.
+
+This is a stand-in for building and testing an AI Connect integration against a gateway whose failures you control. It is not TensorPass's gateway and knows nothing of how that one works inside. The sign-in page takes any email address without checking it, the page's chat cannot use tools or images, and the free answers the SDK offers before sign-in are turned off.
+
 ## What happens when things go wrong
 
 The drill sends 5,000 questions through a gateway while users press Stop, answers are cut half way, replies are lost, a provider refuses or goes silent, and the gateway is killed with `kill -9` five times. The provider is simulated and keeps its own bill. Afterwards the books are compared with that bill.
@@ -77,11 +97,11 @@ It checks the sign-in, a whole answer, that the answer was charged, and that the
 
 ```
 npm ci
-npm test                        # 35 tests
+npm test                        # 49 tests
 npm run drill -- 5000 full 1    # requests, billing rule, seed; exits 1 if a rule is broken
 ```
 
-To serve real providers, copy `routes.example.json`, set the model names and prices, and set `ROUTES`, `DB`, `STRIPE_KEY`, `STRIPE_WEBHOOK_SECRET` and the provider keys. Prices are nano-dollars per token: US$1 per million tokens is 1000. The plan of a Stripe price is read from its `plan` metadata.
+To serve real providers, copy `routes.example.json`, set the model names and prices, and set `ROUTES`, `DB`, `STRIPE_KEY`, `STRIPE_WEBHOOK_SECRET`, `ACCOUNT_SECRET` and the provider keys. For websites, set `SITES` to the site keys and their origins, and `PUBLIC_URL` to the gateway's own address. Prices are nano-dollars per token: US$1 per million tokens is 1000. The plan of a Stripe price is read from its `plan` metadata.
 
 ## Limits
 
@@ -91,5 +111,5 @@ To serve real providers, copy `routes.example.json`, set the model names and pri
 - A Stripe refund does not end a plan. Cancel the subscription with it.
 - `reconcile` needs a bill with a line for each answer. Where a provider only reports totals, it cannot name the answer that differs.
 - One process for each database. Crash recovery gives back every open hold, so a second process would lose its holds.
-- Tokens are looked up, not issued: there is no sign-in page here.
+- The sign-in page for websites is a development one: it does not verify the email address. With a sandbox key the demo opened Stripe Checkout with the right plan and price. The return from a finished payment has not been run: Stripe's page carries a bot check, and the browser test stops in front of it.
 - Plan budgets and prices are examples.

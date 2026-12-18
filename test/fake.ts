@@ -27,6 +27,8 @@ export class FakeProvider {
   readonly gapMs: number
   /** Stream the reasoning as some providers do, in place of hiding it. */
   streamsReasoning = false
+  /** What to answer when the last message is not a script, as from a real chat page. */
+  answers: Script = { tokens: 5 }
   readonly server: Server
   calls = 0
   #n = 0
@@ -39,7 +41,7 @@ export class FakeProvider {
       this.calls++
       const body = JSON.parse(Buffer.concat(chunks).toString())
       const content: string = body.messages.at(-1).content
-      const s: Script = content.startsWith('{') ? JSON.parse(content) : { tokens: 5 }
+      const s: Script = content.startsWith('{') ? JSON.parse(content) : this.answers
       const fault = body.model === 'a' ? s.fault : undefined
       if (fault === 'refuse') return void res.writeHead(503).end()
       if (s.fault === 'reject') return void res.writeHead(400).end()

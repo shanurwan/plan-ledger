@@ -4,7 +4,9 @@ import { createGateway } from './gateway.ts'
 import { Ledger } from './ledger.ts'
 import { Limiter } from './limits.ts'
 import type { Level, Route } from './plans.ts'
-import { fromStripe, Stores } from './stores.ts'
+import { Stores } from './stores.ts'
+import { stripeClient } from './stripe.ts'
+import { createWeb } from './web.ts'
 
 function env(name: string): string {
   const v = process.env[name]
@@ -21,19 +23,19 @@ const db = openDb(env('DB'))
 const ledger = new Ledger(db)
 console.log(`gave back ${ledger.recover(Date.now())} holds left by the last run`)
 
-const stripeKey = env('STRIPE_KEY')
-const stores = new Stores(db, async (store, id) => {
-  // Apple and Google events have no endpoint here: their signatures would have to be checked first.
-  if (store !== 'stripe') throw new Error(`no ${store} client`)
-  const res = await fetch(`https://api.stripe.com/v1/subscriptions/${encodeURIComponent(id)}`, {
-    headers: { authorization: `Bearer ${stripeKey}` }, signal: AbortSignal.timeout(10_000),
-  })
-  if (!res.ok) throw new Error(`Stripe answered ${res.status}`)
-  return fromStripe(await res.json())
+// Only Stripe has a client. Apple and Google events have no endpoint here: their signatures would have to be checked first.
+const stripe = stripeClient(env('STRIPE_KEY'))
+const stores = new Stores(db, stripe.fetch)
+
+// SITES is JSON: each public site key and the origin it belongs to, such as {"pk_shop":"https://shop.example"}.
+const web = createWeb({
+  db, stores, billing: stripe.billing, sites: JSON.parse(process.env.SITES ?? '{}'),
+  accountSecret: env('ACCOUNT_SECRET'), allowLocal: process.env.ALLOW_LOCALHOST === '1',
+  publicUrl: process.env.PUBLIC_URL ?? `http://localhost:${process.env.PORT ?? 8080}`,
 })
 
 const { server, settled } = createGateway({
-  ledger, stores, routes, stripeSecret: env('STRIPE_WEBHOOK_SECRET'),
+  ledger, stores, routes, stripeSecret: env('STRIPE_WEBHOOK_SECRET'), also: web,
   perAccount: new Limiter(30, 4), perSite: new Limiter(600, 60),
 })
 server.listen(Number(process.env.PORT ?? 8080))

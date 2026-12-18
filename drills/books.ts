@@ -49,7 +49,7 @@ async function run(mode: 'simple' | 'ledger', port: number, onStop: 'cancel' | '
   const db = openDb(DB)
   const now = Date.now()
   for (let i = 0; i < ACCOUNTS; i++) {
-    db.prepare('INSERT INTO tokens VALUES (?, ?, ?, ?)').run(hash(`tok-${i}`), `acc-${i}`, 'https://a.example', now + 86_400_000)
+    db.prepare('INSERT INTO tokens (hash, account_id, site, expires_at) VALUES (?, ?, ?, ?)').run(hash(`tok-${i}`), `acc-${i}`, 'https://a.example', now + 86_400_000)
     db.prepare("INSERT INTO subscriptions VALUES ('stripe', ?, ?, 'max', 'active', ?, ?, NULL, NULL, ?)").run(`sub-${i}`, `acc-${i}`, now, now + 30 * 86_400_000, now)
   }
   const provider = new FakeProvider(stopRule)

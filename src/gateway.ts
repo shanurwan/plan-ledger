@@ -4,9 +4,9 @@ import type { Ledger, Outcome, UsageSource } from './ledger.ts'
 import type { Limiter } from './limits.ts'
 import { cost, isLevel, PLANS, STOP_SHARE, type Level, type Route, type Usage } from './plans.ts'
 import { ask, BadQuestion, Refused, type Message } from './providers.ts'
+import { HttpError, readBody } from './http.ts'
 import { stripeSigned, type Stores } from './stores.ts'
 
-const MAX_BODY = 1_000_000
 const MIN_ANSWER = 256
 
 export type Options = {
@@ -20,33 +20,12 @@ export type Options = {
   firstByteMs?: number
   /** How long a reader may take to make room before its connection is closed. */
   stalledMs?: number
+  /** More routes on the same server, such as the sign-in for websites. Returns true when it answered. */
+  also?: (req: IncomingMessage, res: ServerResponse, account: () => string) => Promise<boolean>
   now?: () => number
 }
 
 export const hash = (s: string): string => createHash('sha256').update(s).digest('hex')
-
-class HttpError extends Error {
-  readonly status: number
-  readonly code: string
-  readonly retryAfter: number | undefined
-  constructor(status: number, code: string, retryAfter?: number) {
-    super(code)
-    this.status = status
-    this.code = code
-    this.retryAfter = retryAfter
-  }
-}
-
-async function readBody(req: IncomingMessage): Promise<string> {
-  const chunks: Buffer[] = []
-  let size = 0
-  for await (const c of req) {
-    size += c.length
-    if (size > MAX_BODY) throw new HttpError(413, 'body_too_large')
-    chunks.push(c)
-  }
-  return Buffer.concat(chunks).toString('utf8')
-}
 
 function parseChat(raw: string): { level: Level; messages: Message[]; maxTokens: number | undefined } {
   let b: any
@@ -57,15 +36,23 @@ function parseChat(raw: string): { level: Level; messages: Message[]; maxTokens:
   }
   const roles = ['system', 'user', 'assistant']
   if (!isLevel(b?.model)) throw new HttpError(400, 'unknown_level')
-  if (!Array.isArray(b.messages) || b.messages.length === 0
-    || !b.messages.every((m: any) => roles.includes(m?.role) && typeof m.content === 'string')) {
+  if (b.tools !== undefined) throw new HttpError(400, 'tools_not_supported')
+  if (!Array.isArray(b.messages) || b.messages.length === 0) throw new HttpError(400, 'bad_messages')
+  // Text arrives as a string or as a list of text parts. Images and files are not priced here, so they are refused.
+  const text = (c: unknown): string => {
+    if (typeof c === 'string') return c
+    if (Array.isArray(c) && c.every((p) => p?.type === 'text' && typeof p.text === 'string')) return c.map((p) => p.text).join('\n')
     throw new HttpError(400, 'bad_messages')
   }
+  const messages: Message[] = b.messages.map((m: any) => {
+    if (!roles.includes(m?.role)) throw new HttpError(400, 'bad_messages')
+    return { role: m.role, content: text(m.content) }
+  })
   if (b.stream !== true) throw new HttpError(400, 'stream_only')
   const maxTokens = b.max_completion_tokens ?? b.max_tokens
   if (maxTokens !== undefined && !(Number.isInteger(maxTokens) && maxTokens > 0)) throw new HttpError(400, 'bad_max_tokens')
   // Only the fields we price are passed on.
-  return { level: b.model, messages: b.messages.map((m: Message) => ({ role: m.role, content: m.content })), maxTokens }
+  return { level: b.model, messages, maxTokens }
 }
 
 /** `settled` resolves once every answer has been charged, which can be after its connection has closed. */
@@ -80,7 +67,11 @@ export function createGateway(o: Options): Gateway {
     const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1]
     const who = bearer && db.prepare('SELECT account_id, site FROM tokens WHERE hash = ? AND expires_at > ?')
       .get(hash(bearer), now()) as { account_id: string; site: string } | undefined
-    if (!who) throw new HttpError(401, 'bad_token')
+    if (!who) throw new HttpError(401, 'plan_token_invalid')
+    // A browser names the page it calls from, and a token is refused from any page but its own site's.
+    // A program that is not a browser sends no Origin, so this does not bind a token someone has copied.
+    const origin = req.headers.origin
+    if (origin && origin !== who.site) throw new HttpError(401, 'plan_token_invalid')
     return who
   }
 
@@ -88,7 +79,7 @@ export function createGateway(o: Options): Gateway {
   function plan(req: IncomingMessage, res: ServerResponse): void {
     const account = signedIn(req).account_id
     const may = o.stores.entitlement(account, now())
-    if (!may.plan) throw new HttpError(402, 'plan_not_active')
+    if (!may.plan) throw new HttpError(402, 'plan_inactive')
     const b = db.prepare('SELECT spent FROM budgets WHERE account_id = ? AND period_start = ?')
       .get(account, may.periodStart) as { spent: number } | undefined
     const used = (b?.spent ?? 0) / may.budget
@@ -117,10 +108,10 @@ export function createGateway(o: Options): Gateway {
     const raw = await readBody(req)
     const { level, messages, maxTokens } = parseChat(raw)
     const may = o.stores.entitlement(account, now())
-    if (!may.plan) throw new HttpError(402, 'plan_not_active')
-    if (!PLANS[may.plan].levels.includes(level)) throw new HttpError(403, 'level_not_in_plan')
+    if (!may.plan) throw new HttpError(402, 'plan_inactive')
+    if (!PLANS[may.plan].levels.includes(level)) throw new HttpError(403, 'plan_level_not_included')
     const routes = o.routes[level]
-    if (routes.length === 0) throw new HttpError(503, 'no_provider')
+    if (routes.length === 0) throw new HttpError(503, 'plan_service_unavailable')
 
     // A token is at least one byte, so the byte count is a ceiling on the input. It is held, not charged.
     const inputMost = messages.reduce((n, m) => n + Buffer.byteLength(m.content) + 16, 0)
@@ -138,7 +129,7 @@ export function createGateway(o: Options): Gateway {
       return allowed < Math.min(wanted, MIN_ANSWER) ? null : inputMost * inputPrice + allowed * outputPrice
     })
     if (!held.ok) {
-      if (held.code === 'budget_reached') throw new HttpError(402, 'plan_budget_reached')
+      if (held.code === 'budget_reached') throw new HttpError(402, 'plan_budget_spent')
       if (held.code === 'key_in_use') throw new HttpError(409, held.code, 1)
       throw new HttpError(422, held.code)
     }
@@ -239,7 +230,7 @@ export function createGateway(o: Options): Gateway {
       res.off('close', closed)
     }
     if (stopped) return { charge: 0, stopLoss: 0, last: '' }
-    throw new HttpError(503, 'no_provider', 2)
+    throw new HttpError(503, 'plan_service_unavailable', 2)
   }
 
   function start(res: ServerResponse): void {
@@ -277,10 +268,20 @@ export function createGateway(o: Options): Gateway {
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const path = req.url?.split('?')[0]
+    // Tokens travel in a header and never in a cookie, so any origin may call: the token is what is checked.
+    res.setHeader('access-control-allow-origin', '*')
+    res.setHeader('access-control-expose-headers', 'retry-after')
     try {
-      if (req.method === 'POST' && req.url === '/v1/chat/completions') await chat(req, res)
-      else if (req.method === 'GET' && req.url === '/v1/plan') plan(req, res)
-      else if (req.method === 'POST' && req.url === '/webhooks/stripe') await stripe(req, res)
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, {
+          'access-control-allow-methods': 'GET, POST', 'access-control-max-age': '600',
+          'access-control-allow-headers': req.headers['access-control-request-headers'] ?? 'authorization, content-type',
+        }).end()
+      } else if (await o.also?.(req, res, () => signedIn(req).account_id)) return
+      else if (req.method === 'POST' && path === '/v1/chat/completions') await chat(req, res)
+      else if (req.method === 'GET' && path === '/v1/plan') plan(req, res)
+      else if (req.method === 'POST' && path === '/webhooks/stripe') await stripe(req, res)
       else throw new HttpError(404, 'not_found')
     } catch (e) {
       const known = e instanceof HttpError ? e : new HttpError(500, 'internal')
@@ -288,7 +289,7 @@ export function createGateway(o: Options): Gateway {
       if (res.headersSent || res.destroyed) return void res.destroy()
       const headers: Record<string, string> = { 'content-type': 'application/json' }
       if (known.retryAfter) headers['retry-after'] = String(known.retryAfter)
-      res.writeHead(known.status, headers).end(JSON.stringify({ error: { code: known.code } }))
+      res.writeHead(known.status, headers).end(JSON.stringify({ error: { code: known.code, message: known.code.replaceAll('_', ' ') } }))
     }
   }
 
